@@ -26,7 +26,7 @@ import { normalizeConfig } from '../lib/config.js';
 import { validateToolArgs } from '../lib/tool.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CONFIG_KEYS = ['defaultModel', 'timeoutMs', 'defaultMaxOutputTokens', 'authMode', 'apiKeyMode', 'apiKeyEnv'];
+const CONFIG_KEYS = ['defaultModel', 'timeoutMs', 'defaultMaxOutputTokens', 'authMode', 'apiKeyMode', 'apiKeyEnv', 'autoFailover'];
 
 export const USAGE = `Usage: node scripts/smoke.mjs [options]
 
@@ -56,7 +56,9 @@ function readPatchConfig() {
       const match = text.match(new RegExp(`^\\s+${key}:\\s*(\\S+)\\s*$`, 'm'));
       if (!match) continue;
       const raw = match[1].replace(/^['"]|['"]$/g, '');
-      config[key] = key === 'timeoutMs' || key === 'defaultMaxOutputTokens' ? Number(raw) : raw;
+      if (key === 'timeoutMs' || key === 'defaultMaxOutputTokens') config[key] = Number(raw);
+      else if (key === 'autoFailover') config[key] = raw === 'true' ? true : raw === 'false' ? false : raw;
+      else config[key] = raw;
     }
     return config;
   } catch {
@@ -169,6 +171,7 @@ async function main(argv) {
     const printableText = result.text.includes('\n') ? JSON.stringify(result.text) : result.text;
     console.log(`requestedModel: ${result.requestedModel}`);
     console.log(`model: ${result.model}`);
+    if (result.location) console.log(`servedLocation: ${result.location}`);
     console.log(`text: ${printableText}`);
     console.log(`finishReason: ${result.finishReason}`);
     console.log(`usage: ${JSON.stringify(result.usage)}`);

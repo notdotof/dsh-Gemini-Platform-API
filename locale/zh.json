@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Gemini Platform API",
-    "description": "添加 gemini_generate、gemini_auth、gemini_models 工具与「Gemini Platform (GCP)」模型选择器，支持 Application Default Credentials 或可选的 Google Cloud API key（authMode auto 有 key 时优先用 key），自动检测项目与区域并写入 provider 凭证记录，用于调用 Google Cloud Gemini 模型。"
+    "description": "添加 gemini_generate、gemini_auth、gemini_models 工具与「Gemini Platform (GCP)」模型选择器，支持 Application Default Credentials 或可选的 Google Cloud API key（authMode auto 有 key 时优先用 key），支持官方多区域端点路由与 429/网络重置自动故障转移（global / us / eu），自动检测项目与区域并写入 provider 凭证记录。"
   }
 }

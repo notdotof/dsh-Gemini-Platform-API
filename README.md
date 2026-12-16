@@ -2,149 +2,140 @@
 
 [![GitHub repo](https://img.shields.io/badge/GitHub-notdotof%2Fdsh--Gemini--Platform--API-181717?logo=github)](https://github.com/notdotof/dsh-Gemini-Platform-API)
 
-> 用 ADC 或 API key 一键把 Gemini Platform API 接入 DeepSeek Harness：模型选择器可选 Gemini 聊天模型，工具可发现并调用 Google Cloud 上的 Gemini 模型。
+> 用 ADC 或 API key 一键把 Gemini Platform API 接入 DeepSeek Harness：支持官方多区域端点路由与自动故障转移（`global` / `us` / `eu`），提供模型选择器与生成/目录/认证工具。
 
-**English:** Connect Google Cloud's Gemini Platform API (formerly Vertex AI) to DeepSeek Harness — pick Gemini chat models in the model selector, and let tools discover and call Gemini models. Authenticate with ADC (recommended for production) or an optional API key for testing.
+**English:** Connect Google Cloud's Gemini Platform API (formerly Vertex AI) to DeepSeek Harness — pick Gemini chat models in the model selector, call models via tools, and fail over automatically across official multi-regions (`global` / `us` / `eu`) on 429/500/503/network resets. Authenticate with ADC (recommended for production) or an optional API key for testing.
 
-DeepSeek Harness (DSH) **0.3.0-rc.2+** · MIT · 零 npm 依赖 · ADC（推荐）或可选 API key
+DeepSeek Harness (DSH) **0.3.0-rc.2+** · v0.4.0 · MIT · 零 npm 依赖 · ADC（推荐）或可选 API key
 
 ## 功能
 
 | 能力 | 说明 |
 | --- | --- |
-| 模型选择器 `Gemini Platform (GCP)` | 通过 DSH 内置 Google Vertex AI 协议，显示 DSH 内置 pi-ai `google-vertex` 目录的 14 个 Gemini Platform 聊天模型 |
-| `gemini_generate` | 单轮文本生成，可使用任意已发现的聊天模型 ID |
+| 模型选择器 `Gemini Platform (GCP)` | 通过 DSH 内置 `google-vertex` 协议展示 pi-ai 内置目录的 14 个 Gemini 聊天模型，支持多区域自动轮转 |
+| `gemini_generate` | 单轮文本生成，可调用任意已发现的聊天模型 ID；返回实际命中的 `location`（express key 除外） |
 | `gemini_models` | 实时查询 Gemini Platform 模型目录：`scope`、`search`、`limit` |
-| `gemini_auth` | `status` / `login` / `refresh`：查看认证状态、建立 ADC、刷新检测 |
-| 自动检测 | ADC 路径自动检测项目与位置，并把 `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` / `GOOGLE_APPLICATION_CREDENTIALS` 三个 env 键合并写入 DSH 凭据记录 `llm-pi-ai/google-vertex`（保留已有 env 与 `key`） |
+| `gemini_auth` | `status` / `login` / `refresh`：查看认证与当前活跃 `location` / `autoFailover`、建立 ADC、刷新检测 |
+| 自动检测与凭据维护 | 自动检测项目与位置，将 `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` / `GOOGLE_APPLICATION_CREDENTIALS` 合并写入 `llm-pi-ai/google-vertex`（保留已有 env 与 `key`） |
 
-## API 范围
+## API 范围与多区域自动故障转移
 
-所有模型请求只发往 **GCP Gemini Platform API**（`aiplatform.googleapis.com`，曾用名 Vertex AI / Agent Platform）：模型选择器走 DSH 原生 `google-vertex` provider，`gemini_generate` / `gemini_models` 直接调用该 REST API；API key 只走 GCP express / standard 端点。不使用 Gemini Developer API / AI Studio，也不经过第三方 proxy。插件是 Node / DSH bundle，无需 Python。
+所有模型请求只发往 **GCP Gemini Platform API**（曾用名 Vertex AI / Agent Platform），不使用 Gemini Developer API / AI Studio，也不经过第三方 proxy；插件为纯 Node / DSH bundle，无需 Python。
+
+**官方端点主机映射**（ADC 与 standard API key；express API key 始终走无项目端点 `https://aiplatform.googleapis.com`）：
+
+| 位置 | 官方 API 主机 |
+| --- | --- |
+| `global`（默认） | `https://aiplatform.googleapis.com` |
+| `us` | `https://aiplatform.us.rep.googleapis.com` |
+| `eu` | `https://aiplatform.eu.rep.googleapis.com` |
+| 单区域（如 `us-central1`、`europe-west2`、`asia-southeast1`） | `https://{location}-aiplatform.googleapis.com` |
+
+**自动多区域故障转移**（`autoFailover: true` 默认开启）：
+
+- **触发条件**：遇到 HTTP `429`、`500`、`503` 或瞬时连接重置（如 `ECONNRESET` / `fetch failed`）时触发；不重试 `400` / `401` / `403` / `404` / 本地取消。
+- **`gemini_generate`**：按候选列表最多重试 2 次（共 3 次尝试，指数退避 ≥1 秒：1.25s → 2.5s），默认顺序 `global` → `us` → `eu`（`gemini-4-argon` 未显式设置 `location` / `fallbackLocations` 时额外附带 `europe-west2`、`asia-southeast1` 候选；因最多 3 次尝试，默认优先走前 3 个候选，若起点或自定义 `fallbackLocations` 包含这些区域则可命中）；主区域 429 后若备选区域返回 404，会保留原始 429 错误。express API key 无位置概念，不触发区域切换。
+- **模型选择器 `Gemini Platform (GCP)`**：通过 `llm/stream` 在流首包前遇到 `RATE_LIMIT` / `TRANSPORT` / `SERVER`（429/500/503/`ECONNRESET`）时，自动轮转 ADC 凭据记录 `llm-pi-ai/google-vertex` 中的 `GOOGLE_CLOUD_LOCATION`（`global` → `us` → `eu`；`gemini-4-argon` 含 `europe-west2`、`asia-southeast1` 循环候选），配合 `retryPolicy`（最多重试 2 次）切到下一区域。显式固定 `location` 或设 `autoFailover: false` 时关闭轮转；永不修改 `key` 字段。
+- **Global-only 预览模型保护**：`*-preview`、`*customtools*`、`*robotics*`（如 `gemini-3.1-pro-preview`、`gemini-3-flash-preview`）仅在 `global` 可用、在 `us`/`eu` 会返回 404，因此始终固定在 `global`；调用前若凭据记录曾被轮转到其他区域，会自动恢复 `GOOGLE_CLOUD_LOCATION: global`。
+- **关于 Gemini 4 容量的坦诚说明**：多区域故障转移可缓解单一资源池拥堵（例如 `global` 429 而 `us`/`eu` 有余量）并自动恢复瞬时 `ECONNRESET`；但当所有共享池同时返回 `429 RESOURCE_EXHAUSTED` 时，上游容量仍会限制 Gemini 4，日常稳定使用请优先选 `gemini-3.8-flash` 或购买 Provisioned Throughput（PT）。
+
+官方文档：[Gemini Platform 概览](https://docs.cloud.google.com/gemini/platform?hl=zh-cn) · [端点与位置规范](https://docs.cloud.google.com/gemini/platform/resources/locations.md.txt)
 
 ## 认证：ADC 或 API key
 
-官方建议：**测试用 API key，生产用 ADC**。若组织策略不允许使用 API key，请用 ADC：插件自动检测 ADC，`authMode: auto` 在未检测到 key 时回退到 ADC（也可显式设 `authMode: adc`）；下方 API key 部分仅适用于允许 key 的组织。
+官方建议：**测试用 API key，生产用 ADC**。若组织策略不允许 API key，请用 ADC：`authMode: auto` 无 key 时自动回退到 ADC（也可设 `authMode: adc`）。
 
-- **创建 key**：在 Google Cloud 控制台创建：`@gmail.com` 账号可用 [Express mode](https://console.cloud.google.com/expressmode) 获取 express key；已有结算账号的 Google Cloud 用户创建 standard key。详见 [API keys 文档](https://docs.cloud.google.com/gemini/platform/models/start/api-keys.md.txt)。
-- **设置凭据**：设置环境变量或 DSH 凭据 `GOOGLE_API_KEY`；工具同时接受 `GOOGLE_CLOUD_API_KEY`、`GEMINI_API_KEY`，也可用配置 `apiKeyEnv` 指定其他名称（只填引用名，不填 key）。**不要把 key 写进插件配置、`llm-pi-ai/google-vertex` 记录或仓库**。
-- **读取方式**：每个名称先查 DSH 凭据、再查环境变量并 trim；不能放入 HTTP 头的非法值会被跳过。
-- **临时设置**：bash / zsh 用 `export GOOGLE_API_KEY="<YOUR_API_KEY>"`；PowerShell 用 `$env:GOOGLE_API_KEY = "<YOUR_API_KEY>"`（仅当前会话）。
+- **创建与设置**：`@gmail.com` 可在 [Express mode](https://console.cloud.google.com/expressmode) 获取 express key；已有结算账号可创建 standard key。设置环境变量或 DSH 凭据 `GOOGLE_API_KEY`（工具按 `apiKeyEnv` > `GOOGLE_API_KEY` > `GOOGLE_CLOUD_API_KEY` > `GEMINI_API_KEY` 依次检查，优先读 DSH 凭据再读环境并 trim；非法头字符跳过）。**不要把 key 写进插件配置、`llm-pi-ai/google-vertex` 或仓库**。
+- **临时设置**：bash/zsh 用 `export GOOGLE_API_KEY="<YOUR_API_KEY>"`；PowerShell 用 `$env:GOOGLE_API_KEY = "<YOUR_API_KEY>"`。
 
 | 配置 | 取值 | 说明 |
 | --- | --- | --- |
-| `authMode` | `auto`（默认）/ `adc` / `apiKey` | `auto`：检测到 key 用 key，否则用 ADC；`adc` 强制 ADC（生产推荐）；`apiKey` 要求有 key，缺失时报 `AUTH_MISSING` |
-| `apiKeyMode` | `auto`（默认）/ `express` / `standard` | `auto`：配置或 DSH 凭据 / 环境显式给了 project（`project` / `GOOGLE_CLOUD_PROJECT` / `GCLOUD_PROJECT`）走 standard，否则 express；ADC / gcloud 检测到的 project 不参与此选择 |
-| `apiKeyEnv` | 可选 | 优先读取的自定义环境变量 / DSH 凭据名（须为合法标识符） |
+| `authMode` | `auto`（默认）/ `adc` / `apiKey` | `auto` 有 key 用 key，否则 ADC；`adc` 强制 ADC；`apiKey` 缺 key 报 `AUTH_MISSING` |
+| `apiKeyMode` | `auto`（默认）/ `express` / `standard` | `auto` 仅在配置或 DSH 凭据/环境显式给了 project（`project` / `GOOGLE_CLOUD_PROJECT` / `GCLOUD_PROJECT`）时走 standard，否则 express；ADC/gcloud project 不参与此选择 |
+| `apiKeyEnv` | 可选 | 优先读取的自定义环境变量 / DSH 凭据名（合法标识符） |
 
-- **API key 检测顺序**：`apiKeyEnv`（如设置）> `GOOGLE_API_KEY` > `GOOGLE_CLOUD_API_KEY` > `GEMINI_API_KEY`。
-- **Express key**：projectless 端点 `https://aiplatform.googleapis.com/v1/publishers/google/models/{MODEL}:generateContent`，请求头 `x-goog-api-key`；无需 project 即可调用工具。
-- **Standard key**：`https://aiplatform.googleapis.com/v1/projects/{PROJECT}/locations/{LOCATION}/publishers/google/models/{MODEL}:generateContent`，请求头 `x-goog-api-key` 与 `x-goog-user-project`；需要显式 project，location 取配置 / `GOOGLE_CLOUD_LOCATION`，默认 `global`。
-- **模型选择器**：DSH 原生 `google-vertex` 路由读取 `GOOGLE_CLOUD_API_KEY` 或 DSH 凭据记录里的 key（express 风格、projectless），生产仍推荐 ADC。`gemini_generate` / `gemini_models` 两种 key 都支持；express key 的模型目录支持可能有限，完整目录用 ADC 或带显式 project 的 standard key。
-- **状态与脱敏**：`gemini_auth` 的 `status` 返回脱敏的 `apiKey` 信息（`present` / `source` / `mode`）、`authMode` 与 `effectiveAuth`；`refresh` 重新检测 ADC、project 与 API key 并维护 ADC 凭据记录；`login` 只做 ADC 登录。错误、网络响应与状态均不输出 key 值。
+- **请求形态**：Express key 走无项目端点 `https://aiplatform.googleapis.com/v1/publishers/google/models/{MODEL}:generateContent` + `x-goog-api-key`；Standard key 走按位置映射的 `{HOST}/v1/projects/{PROJECT}/locations/{LOCATION}/publishers/google/models/{MODEL}:generateContent` + `x-goog-api-key` + `x-goog-user-project`。
+- **模型选择器与状态**：DSH 原生 `google-vertex` 路由读取 `GOOGLE_CLOUD_API_KEY` 或 DSH 凭据 `key`（express 风格），生产仍推荐 ADC。`gemini_auth` 的 `status` 返回脱敏的 `apiKey`（`present`/`source`/`mode`）、`authMode`、`effectiveAuth`、当前活跃 `location` 与 `autoFailover`；`refresh` 重检并维护 ADC 记录；`login` 仅做 ADC 登录。错误与状态均对 key 脱敏。
 
-官方文档：[API keys](https://docs.cloud.google.com/gemini/platform/models/start/api-keys.md.txt) · [Express mode](https://docs.cloud.google.com/gemini/platform/models/start/express-mode.md.txt) · [ADC](https://docs.cloud.google.com/gemini/platform/models/start/gcp-auth.md.txt) · 官方 Python 客户端参考：[google-genai](https://pypi.org/project/google-genai/)
+官方文档：[API keys](https://docs.cloud.google.com/gemini/platform/models/start/api-keys.md.txt) · [Express mode](https://docs.cloud.google.com/gemini/platform/models/start/express-mode.md.txt) · [ADC](https://docs.cloud.google.com/gemini/platform/models/start/gcp-auth.md.txt) · 官方 Python 客户端：[google-genai](https://pypi.org/project/google-genai/)
 
-## 安装
+## 安装与首次使用
 
-1. 将仓库克隆到本机：`git clone https://github.com/notdotof/dsh-Gemini-Platform-API.git`。
-2. 在 DSH 的 Plugin Manager 中选择 Add plugin，指向克隆后的目录。
-3. 启用插件并重新加载 DSH。
-
-等效 agent 调用：`plugin_manager install_bundle`，`target` 填克隆后的本地目录绝对路径（先克隆再安装）。
-
-## 首次使用
-
-**API key（测试）**：设置 `GOOGLE_API_KEY`（或其他受支持名称）后重新加载插件，`gemini_generate` 与 `gemini_models` 即可使用；只走 API key 时无需 ADC、gcloud 或 project（standard 模式需要显式 project）。模型选择器仍需 ADC，或 provider 可读的 key：环境变量 `GOOGLE_CLOUD_API_KEY` 或 DSH 凭据记录中的 key。可用 `node scripts/setup.mjs --smoke` 在当前环境验证一次真实调用（脚本没有 API key 命令行参数）。
-
-**ADC（生产推荐）**：已有 gcloud ADC（或 `GOOGLE_APPLICATION_CREDENTIALS` 指向的 ADC JSON）时直接可用：插件自动识别项目与位置（默认 `global`），并把 `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` / `GOOGLE_APPLICATION_CREDENTIALS` 合并写入 DSH 凭据记录 `llm-pi-ai/google-vertex`。重新加载后，模型选择器与工具即可使用。
-
-尚未登录时，任选一种：
-
-1. 在 DSH 中让 agent 调用 `gemini_auth`，`action: login`（打开浏览器完成 Google 账号授权，需本机已安装 `gcloud`）。
-2. 在仓库目录运行 `node scripts/setup.mjs`（`--help` 查看参数；`--login` 强制重新登录，`--smoke` 附带一次真实调用）。脚本运行在 DSH 之外、没有 DSH 凭据服务，不会写入 `llm-pi-ai/google-vertex`；成功后请在 DSH 中重新加载插件，或调用 `gemini_auth` 的 `refresh` 动作补写凭据记录。
-
-自动检测不到项目时：运行 `node scripts/setup.mjs --project <PROJECT_ID>`，或执行 `gcloud config set project <PROJECT_ID>`；也可在插件配置中显式填写 `project`。
+1. 克隆仓库：`git clone https://github.com/notdotof/dsh-Gemini-Platform-API.git`。
+2. 在 DSH Plugin Manager 选择 Add plugin 指向克隆目录，启用并重新加载 DSH（等效 agent 调用：`plugin_manager install_bundle`，`target` 填克隆目录绝对路径）。
+3. **API key（测试）**：设置 `GOOGLE_API_KEY` 后重载，`gemini_generate` / `gemini_models` 即可使用（模型选择器需 ADC 或 `GOOGLE_CLOUD_API_KEY` / DSH 凭据 `key`）；可用 `node scripts/setup.mjs --smoke` 冒烟验证（无 key 命令行参数）。
+4. **ADC（生产推荐）**：已有 gcloud ADC 或 `GOOGLE_APPLICATION_CREDENTIALS` 时自动检测项目与 `global` 并写入 `llm-pi-ai/google-vertex`；未登录时调用 `gemini_auth` `action: login`（需本机 `gcloud`），或在仓库运行 `node scripts/setup.mjs`（`--login` / `--smoke` / `--project <ID>`；在 DSH 外运行不写凭据记录，完成后请在 DSH 重载或执行 `gemini_auth` `refresh`）。
 
 ## 使用
 
-**模型选择器**：在模型选择器中选择 `Gemini Platform (GCP)` 分组，再选模型对话。
-
-**工具**：直接让 agent 调用。
+在模型选择器中选 `Gemini Platform (GCP)` 对话，或让 agent 调用工具（统一返回 JSON：成功含 `ok: true`，失败含 `ok: false` 与 `error`）：
 
 | 工具 | 用途 | 参数 |
 | --- | --- | --- |
-| `gemini_generate` | 单轮文本生成 | `prompt`（必填），`model`、`system`、`temperature`、`maxOutputTokens`（均可选） |
+| `gemini_generate` | 单轮文本生成（成功含 `location` 字段） | `prompt`（必填），`model`、`system`、`temperature`、`maxOutputTokens`（可选） |
 | `gemini_models` | 实时查询模型目录 | `scope`：`chat`（默认）/ `gemini` / `all`；`search`；`limit`（默认 100，最大 300） |
 | `gemini_auth` | 检查 / 登录 / 刷新 | `action`：`status`（默认）/ `login` / `refresh` |
 
-常见流程：让 agent 先用 `gemini_models` 列出模型，再用 `gemini_generate` 调用。`gemini_generate` 接受任何目录返回的模型 ID（不带 `models/` 前缀）。工具统一返回 JSON：成功含 `ok: true`，失败含 `ok: false` 与 `error`（`code` / `message` / 可选 `hint`）。
-
 ## 模型
 
-- **模型选择器**：显示 DSH 内置 pi-ai `google-vertex` 目录的 14 个聊天模型：`gemini-3-flash-preview`、`gemini-3.1-flash-lite`、`gemini-3.1-pro-preview`、`gemini-3.1-pro-preview-customtools`、`gemini-3.5-flash`、`gemini-3.5-flash-lite`、`gemini-3.6-flash`、`gemini-3.7-flash`、`gemini-3.8-flash`、`gemini-4-argon`、`gemini-4-carbon`、`gemini-4-hydrogen`、`gemini-4-neon`、`gemini-robotics-er-2-preview`。
-- **只支持会话模型**：DSH 聊天模型选择器仅支持 chat / `generateContent` 文本模型；image、audio、embedding、live、transcribe 等模型不是会话模型，不会出现在选择器；其他目录聊天模型用 `gemini_models` 查询，再用 `gemini_generate` 调用。
-- **可用性提醒**：GCP 目录列出的 publisher 模型不一定对每个项目/区域可用——`gemini-2.5-*` 与 `gemini-3-pro-preview` 在部分项目的 `global` / `us-central1` 直接探测中返回 `404 NOT_FOUND`，因此没有加入选择器；优先使用默认的 `gemini-3.8-flash`。
-- **`gemini_models`**：实时目录，数量随 Google 上下架变化；express key 的目录支持可能有限，ADC 或带显式 project 的 standard key 可获取完整目录。
-- **`gemini_generate`**：可调用 `gemini_models` 返回的任意聊天模型（不带 `models/` 前缀）；选择器之外的更多模型走 `gemini_models` + `gemini_generate`。
+- **模型选择器（14 个内置模型）**：展示 DSH 内置 pi-ai `google-vertex` 目录的 14 个聊天模型：`gemini-3-flash-preview`、`gemini-3.1-flash-lite`、`gemini-3.1-pro-preview`、`gemini-3.1-pro-preview-customtools`、`gemini-3.5-flash`、`gemini-3.5-flash-lite`、`gemini-3.6-flash`、`gemini-3.7-flash`、`gemini-3.8-flash`、`gemini-4-argon`、`gemini-4-carbon`、`gemini-4-hydrogen`、`gemini-4-neon`、`gemini-robotics-er-2-preview`。
+- **已验证稳定模型**：`gemini-3.8-flash`（默认）、`gemini-3.7-flash`、`gemini-3.5-flash`、`gemini-3.5-flash-lite`、`gemini-3.1-pro-preview`、`gemini-3.1-flash-lite`。
+- **404 提醒**：内置 14 个模型中的 `gemini-3.6-flash` 在部分项目上可能返回 `404 NOT_FOUND`；`gemini-2.5-*` 与 `gemini-3-pro-preview` 在部分项目探测中也返回 404，因此未加入选择器。
+- **范围与发现**：选择器仅包含 chat / `generateContent` 文本模型（不含 image/audio/embedding/live/transcribe）；其他目录聊天 ID 可先用 `gemini_models` 查询再用 `gemini_generate` 调用（不带 `models/` 前缀）。express key 目录支持可能有限。
 
 ## 配置
 
-`cordis.patch.yml` 默认无需填写 `project` 或 `location`。以下只是其中 `gemini-platform` 插件行的片段（provider 行略），不是完整 patch 文件，请勿整段直接粘贴覆盖：
+`cordis.patch.yml` 默认无需填写 `project` 或 `location`。以下仅展示 `gemini-platform` 插件行片段（provider 行略，请勿整段覆盖）：
 
 ```yaml
 id: gemini-platform
 name: dsh-gemini-platform-api
 config:
-  # authMode: auto             # auto | adc | apiKey（默认 auto：有 key 用 key，否则 ADC）
-  # apiKeyMode: auto           # auto | express | standard（auto：有显式 project 用 standard，否则 express）
-  # apiKeyEnv: GOOGLE_API_KEY  # 可选：优先读取的环境变量 / DSH 凭据名
-  # project: my-gcp-project    # 可选，默认自动检测
-  # location: global           # 可选，默认 global
-  # adcPath: /path/to/adc.json # 可选，默认自动发现
+  # authMode: auto                    # auto | adc | apiKey（默认 auto）
+  # apiKeyMode: auto                  # auto | express | standard（默认 auto）
+  # apiKeyEnv: GOOGLE_API_KEY         # 可选：优先读取的环境变量 / DSH 凭据名
+  # project: my-gcp-project           # 可选，默认自动检测
+  # location: global                  # 可选，默认 global（显式固定时关闭选择器自动轮转）
+  # adcPath: /path/to/adc.json        # 可选，默认自动发现
+  # autoFailover: true                # 默认 true：429/500/503/ECONNRESET 时自动切换多区域
+  # fallbackLocations: [global, us, eu] # 可选：自定义故障转移候选区域列表
   defaultModel: gemini-3.8-flash
   timeoutMs: 120000
   defaultMaxOutputTokens: 8192
 ```
 
-- `project` 检测顺序：插件配置 > 凭据/环境变量 `GOOGLE_CLOUD_PROJECT`、`GCLOUD_PROJECT` > ADC `quota_project_id` / `project_id` > `gcloud config get project`。
-- `adcPath` 检测顺序：插件配置 > 凭据/环境变量 `GOOGLE_APPLICATION_CREDENTIALS` > 平台默认 ADC 路径；支持 `authorized_user` 与 `service_account`。
-- 凭据记录 `llm-pi-ai/google-vertex` 自动维护：只写入或更新 `GOOGLE_CLOUD_PROJECT`、`GOOGLE_CLOUD_LOCATION`、`GOOGLE_APPLICATION_CREDENTIALS` 三个 env 键，合并保留已有 env 键与已有 `key` 字段；插件本身不写入 API key。提供方使用 DSH 内置 `google-vertex` 协议。
-- `gemini-platform-provider` 行不覆盖 `models`，使用 DSH 内置 pi-ai `google-vertex` 目录的 14 个模型；不设置 route 级 `baseURL`，避免改变 Vertex 的项目/位置资源路径。
-- `retryPolicy`：`maxRetries: 2`、`initialDelayMs: 1250`、`jitterRatio: 0.2`、`maxDelayMs: 10000`。遵循官方重试建议：最多重试 2 次、初始延迟 ≥1 秒的指数退避。
+- `project` 检测顺序：插件配置 > 凭据/环境 `GOOGLE_CLOUD_PROJECT`、`GCLOUD_PROJECT` > ADC `quota_project_id` / `project_id` > `gcloud config get project`。
+- `adcPath` 检测顺序：插件配置 > 凭据/环境 `GOOGLE_APPLICATION_CREDENTIALS` > 平台默认 ADC 路径；支持 `authorized_user` 与 `service_account`。
+- 凭据记录 `llm-pi-ai/google-vertex` 自动维护：只写入或更新 `GOOGLE_CLOUD_PROJECT`、`GOOGLE_CLOUD_LOCATION`、`GOOGLE_APPLICATION_CREDENTIALS`，合并保留已有 env 与 `key`；插件不写入 API key。`gemini-platform-provider` 不覆盖 `models` 且不设 route 级 `baseURL`。
+- `retryPolicy`：`maxRetries: 2`、`initialDelayMs: 1250`、`jitterRatio: 0.2`、`maxDelayMs: 10000`（符合官方 ≤2 次重试、≥1s 指数退避建议）。
 
 ## 故障排查
 
 | HTTP / 错误 | 原因与处理 |
 | --- | --- |
-| `400 INVALID_ARGUMENT / FAILED_PRECONDITION` | 请求未通过 API 校验、超出模型输入/token 限制、模型需要 allowlist 或被组织策略禁止；阅读 API message，修正模型 ID、token 与 `temperature` / `maxOutputTokens` 等参数或更换模型。 |
-| `401 UNAUTHENTICATED` | OAuth token 或 API key 缺失、无效或过期：检查 ADC / `GOOGLE_APPLICATION_CREDENTIALS` 或 API key（`GOOGLE_API_KEY` 等）；用 `gemini_auth` 的 `status` / `login` / `refresh` 重新认证，gcloud 用户可运行 `gcloud auth print-access-token` 验证令牌。 |
-| `403 PERMISSION_DENIED` | 权限或配置不足：确认所需 API 已启用、账号具备 IAM 权限（如 `roles/aiplatform.user`）、服务账号与 P4SA 可访问引用的资源；检查计费、配额项目（`x-goog-user-project`）及 API key restrictions。 |
-| `404 NOT_FOUND` | 模型、项目、位置或 URL 资源不存在；用 `gemini_models` 查模型 ID，检查 `project` / `location`（生成请求始终使用 `aiplatform.googleapis.com` 主机），express key 目录支持可能有限。 |
-| `429 RESOURCE_EXHAUSTED` | 可能是 API 配额超限、共享服务器容量不足，或 `logprobs` 达每日上限。检查配额；等待数秒后重试（最多 2 次、初始延迟 ≥1 秒的指数退避，见 `retryPolicy`）；持续数小时联系 Google Cloud 支持；需保障容量可考虑 Provisioned Throughput（PT）。Gemini 4 系列尤常因共享容量返回 429，优先用 `gemini-3.8-flash`。 |
-| `499 CANCELLED` | 客户端在 API 返回前取消了请求；本地工具取消返回 `ABORTED`，否则检查调用方 deadline 与取消设置后重试。 |
-| `500 UNKNOWN / INTERNAL` | 服务内部过载或依赖故障；等待数秒后按指数退避重试，持续存在联系支持。 |
-| `503 UNAVAILABLE` | 服务临时不可用；等待数秒后按指数退避重试，持续存在联系支持。 |
-| `504 DEADLINE_EXCEEDED` | 请求未在 deadline 内完成；调大插件 `timeoutMs`（工具超时会保留 60 秒余量）或移除过短的客户端 deadline，再缩短 prompt 或改用可靠模型重试。 |
-| `AUTH_MISSING` | `authMode` 为 `apiKey`（或 `auto` 且无 ADC）时未找到 key；设置 `GOOGLE_API_KEY` 或改用 `authMode: adc`。 |
-| `CONFIG_ERROR`（standard key） | standard 模式需要显式 project：设置 `project` 或 `GOOGLE_CLOUD_PROJECT`，或改用 `apiKeyMode: express`。 |
-| 缺少凭据 / 未登录 | 调用 `gemini_auth` 的 `login`，或运行 `node scripts/setup.mjs` 完成浏览器授权；API key 模式则设置 `GOOGLE_API_KEY`。 |
+| `400 INVALID_ARGUMENT / FAILED_PRECONDITION` | 请求校验失败、超 token/输入限制或受 allowlist / 组织策略限制；读 API message 调整参数或更换模型。 |
+| `401 UNAUTHENTICATED` | OAuth token 或 API key 缺失/无效/过期；用 `gemini_auth`（`status`/`login`/`refresh`）或 `gcloud auth print-access-token` 排查，或检查 `GOOGLE_API_KEY`。 |
+| `403 PERMISSION_DENIED` | 确认 `aiplatform.googleapis.com` 已启用、具备 `roles/aiplatform.user` 等 IAM 及 P4SA 权限，检查计费、配额项目（`x-goog-user-project`）与 API key restrictions。 |
+| `404 NOT_FOUND` | 模型、项目、位置或 URL 不存在；按官方映射检查位置主机（`global` → `aiplatform.googleapis.com`，`us`/`eu` → `aiplatform.{us\|eu}.rep.googleapis.com`，单区域 → `{location}-aiplatform.googleapis.com`），preview/customtools/robotics 模型仅在 `global` 可用；`gemini-3.6-flash` 在部分项目也可能 404，优先用 `gemini-3.8-flash`。 |
+| `429 RESOURCE_EXHAUSTED` | 可能是配额超限、共享容量拥堵或 `logprobs` 达每日上限。默认 `autoFailover: true` 会自动在 `global` → `us` → `eu` 间退避重试（≤2 次，≥1s）；若所有共享池同时 429，请改用 `gemini-3.8-flash`、检查配额、考虑 Provisioned Throughput（PT），持续数小时联系 GCP 支持。 |
+| `499 CANCELLED` / `500` / `503` | `499` 为客户端取消（本地取消报 `ABORTED`）；`500`/`503` 默认触发退避与多区域故障转移，持续存在联系支持。 |
+| `504 DEADLINE_EXCEEDED` | 超出 deadline；调大 `timeoutMs`（工具超时保留 60 秒余量）或缩短 prompt 后重试。 |
+| `AUTH_MISSING` / `CONFIG_ERROR` | `apiKey` 模式缺 key 设 `GOOGLE_API_KEY` 或改 `authMode: adc`；standard 模式缺 project 设 `project`/`GOOGLE_CLOUD_PROJECT` 或改 `apiKeyMode: express`。 |
 
 官方文档：[API 错误与处理](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/models/api-errors) · [重试策略](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/retry-strategy) · [配额与限制](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/quotas) · [429 与 Provisioned Throughput](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/deploy/error-code-429)
 
 ## 安全与隐私
 
-- ADC 文件保存在本机，由 gcloud 或你指定的 JSON 管理；插件不持久化 API key、token 或私钥，也不会把 key 写入 `llm-pi-ai/google-vertex`。
-- API key 仅从 DSH 凭据 / 环境变量读取；状态、错误与日志中的 key 会被脱敏。
-- 提示词与系统指令会发送到 Google Cloud 处理；插件对 DSH 凭据记录只写入或更新上述三个 env 键（project / location / ADC 路径），不写入 key。
-- 按官方建议收紧 API key 限制，不要把 key 提交到源码管理。
+- ADC 文件保存在本机；插件不持久化 API key、token 或私钥，也不把 key 写入 `llm-pi-ai/google-vertex`（仅维护 project / location / ADC 路径三个 env 键，保留已有 `key`）。
+- API key 仅从 DSH 凭据 / 环境变量读取；状态、错误与日志均自动脱敏。请按官方建议收紧 API key restrictions，勿提交到仓库。
+- 提示词与系统指令会发送至 Google Cloud 处理。
 
 ## 限制
 
-- `gemini_generate` 为单轮文本调用；多轮对话请走模型选择器。
-- 模型选择器只展示 pi-ai 内置的 14 个聊天模型；express key 仅支持官方文档列出的部分模型，模型目录支持也可能有限。
+- `gemini_generate` 为单轮文本调用；多轮对话请用模型选择器。
+- 模型选择器仅含 pi-ai 内置 14 个聊天模型（其中 `gemini-3.6-flash` 在部分项目可能 404）；express key 支持的模型与目录可能受限。
 - API key 路径按官方文档实现，构建时未用真实 key 实测。
-- Gemini 4 系列的 429 常来自共享容量；优先使用 `gemini-3.8-flash`。
+- 多区域故障转移能缓解单池 429 与瞬时 `ECONNRESET`，但无法突破所有共享池同时限流时的 Gemini 4 上游容量上限。
 
 ## 开发
 
@@ -155,7 +146,7 @@ node scripts/setup.mjs --help  # 初始化脚本用法
 
 ## English
 
-A DSH plugin that exposes DSH's built-in pi-ai `google-vertex` 14-model chat catalog as the **Gemini Platform (GCP)** model selector group, plus three tools: `gemini_generate` (single-turn text), `gemini_models` (live model catalog), and `gemini_auth` (status/login/refresh). Authenticate with Application Default Credentials (recommended for production) or an optional Google Cloud API key for testing — set `GOOGLE_API_KEY` (also `GOOGLE_CLOUD_API_KEY` / `GEMINI_API_KEY`, or a custom `apiKeyEnv` in config). Config: `authMode: auto|adc|apiKey` (default `auto`: key if present, else ADC), `apiKeyMode: auto|express|standard` (default `auto`: standard only with an explicit project, else express). Express keys call the projectless endpoint; standard keys require project + location (default `global`); both send `x-goog-api-key`. API keys are read from DSH credentials or the environment and never persisted by the plugin; status and errors redact them. The model selector uses DSH's native `google-vertex` route, which reads `GOOGLE_CLOUD_API_KEY` or a DSH credential key (express-style); tools support both key modes. All model requests go only to the GCP Gemini Platform API at `aiplatform.googleapis.com` (formerly Vertex AI / Agent Platform), including the GCP express/standard API key endpoints; it uses neither the Gemini Developer API / AI Studio nor any third-party proxy. Requires DSH 0.3.0-rc.2+; zero npm dependencies.
+A DSH plugin (`v0.4.0`, requires DSH `0.3.0-rc.2+`, zero npm dependencies) that exposes DSH's built-in pi-ai `google-vertex` 14-model chat catalog as the **Gemini Platform (GCP)** model selector group plus `gemini_generate`, `gemini_models`, and `gemini_auth`. All model requests go exclusively to the GCP Gemini Platform API (formerly Vertex AI) using official location host routing (`global` → `aiplatform.googleapis.com`, `us`/`eu` → `aiplatform.{us|eu}.rep.googleapis.com`, single-region → `{location}-aiplatform.googleapis.com`; express API keys stay projectless on `aiplatform.googleapis.com`). With `autoFailover: true` (default) and optional `fallbackLocations`, both `gemini_generate` and the model selector automatically rotate across `global` → `us` → `eu` (plus `europe-west2` / `asia-southeast1` for `gemini-4-argon`) on HTTP 429/500/503 or transient `ECONNRESET`, while keeping global-only preview/customtools/robotics models on `global`. Multi-region failover helps when one pool is congested, though Gemini 4 remains subject to upstream capacity if all shared pools return 429 (prefer `gemini-3.8-flash` or Provisioned Throughput; note `gemini-3.6-flash` may 404 on some projects). Supports ADC (recommended) or optional `GOOGLE_API_KEY` (`authMode`, `apiKeyMode`, `apiKeyEnv`); keys are never persisted and always redacted.
 
 ## License
 

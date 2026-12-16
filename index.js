@@ -7,8 +7,9 @@
  * DSH credential record `llm-pi-ai/google-vertex` from ADC with the detected
  * project, location, and ADC file path. API keys are never written into the
  * provider record; an existing `key` field is preserved. The companion provider row
- * (gemini-platform-provider) exposes the explicit provider model list configured in
- * cordis.patch.yml (18 chat models).
+ * (gemini-platform-provider) exposes the built-in pi-ai google-vertex model
+ * catalog configured in cordis.patch.yml, with optional automatic multi-region
+ * failover (global / us / eu) via the `llm/stream` waterfall.
  */
 
 import { normalizeConfig } from './lib/config.js';
@@ -18,6 +19,7 @@ import { createGeminiModelsTool } from './lib/models.js';
 import { createTargetResolver } from './lib/target.js';
 import { inspectAdc } from './lib/status.js';
 import { provisionProviderRecord } from './lib/provision.js';
+import { createProviderFailover } from './lib/failover.js';
 
 export const name = 'gemini-platform';
 export const inject = ['tools'];
@@ -39,7 +41,7 @@ async function provisionFromHost({ settings, resolveCredential, getCredentials }
  * @param {object} ctx Host plugin context.
  * @param {object} [config] Plugin row config (optional authMode, apiKeyMode,
  *   apiKeyEnv, project, location, adcPath, defaultModel, timeoutMs,
- *   defaultMaxOutputTokens).
+ *   defaultMaxOutputTokens, autoFailover, fallbackLocations).
  */
 export async function apply(ctx, config) {
   const settings = normalizeConfig(config);
@@ -72,6 +74,20 @@ export async function apply(ctx, config) {
   ];
   for (const tool of tools) {
     ctx.effect(() => ctx.tools.register(tool), `gemini-platform: register ${tool.name} tool`);
+  }
+
+  // Optional multi-region failover for the DSH google-vertex provider selector.
+  // Uses ctx.inject(['llm'], ...) so the plugin still loads in profiles without
+  // the llm service; Cordis disposes listeners automatically when the fiber unloads.
+  if (settings.autoFailover && !settings.location) {
+    const failover = createProviderFailover({ settings, getCredentials });
+    if (typeof ctx.inject === 'function') {
+      ctx.inject(['llm'], (llmCtx) => {
+        llmCtx.on('llm/stream', failover.onLlmStream);
+      });
+    } else if (typeof ctx.on === 'function') {
+      ctx.on('llm/stream', failover.onLlmStream);
+    }
   }
 
   // Auto-provision the ADC provider record best-effort. This never blocks tool

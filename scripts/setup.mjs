@@ -87,6 +87,7 @@ function printStatus(status) {
   console.log(`API key: ${status.apiKey.present ? `present (source: ${status.apiKey.source}, mode: ${status.apiKey.mode})` : 'not found'}`);
   console.log(`project: ${status.project || '(unresolved)'}`);
   console.log(`location: ${status.location}`);
+  console.log(`autoFailover: ${status.autoFailover}`);
   console.log(`gcloud: ${status.gcloud.available ? `available${status.gcloud.version ? ` (${status.gcloud.version})` : ''}` : 'not available'}`);
   if (status.providerRecord.reason === 'no-credentials-service') {
     console.log('provider record: auto-provisioned when the plugin loads in DSH (or call gemini_auth action "refresh")');
@@ -209,6 +210,7 @@ async function main(argv) {
       }
       const printable = result.text.includes('\n') ? JSON.stringify(result.text) : result.text;
       console.log(`smoke model: ${result.requestedModel} -> ${result.model}`);
+      if (result.location) console.log(`smoke location: ${result.location}`);
       console.log(`smoke text: ${printable}`);
       console.log(`smoke finishReason: ${result.finishReason}`);
       if (result.text.trim().length === 0) {
