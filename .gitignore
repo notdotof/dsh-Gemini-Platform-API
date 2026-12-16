@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Local temp / test artifacts
+.tmp/
+*.log
+*.bak
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+
+# Local credentials and env (never commit)
+.env
+.env.*
+*.pem
+*.key
+*credentials*.json
+!package-lock.json
