@@ -12,7 +12,7 @@ DeepSeek Harness (DSH) **0.3.0-rc.2+** · MIT · 零 npm 依赖 · ADC（推荐�
 
 | 能力 | 说明 |
 | --- | --- |
-| 模型选择器 `Gemini Platform (GCP)` | 通过 DSH 内置 Google Vertex AI 协议，显示 `cordis.patch.yml` provider 行显式列出的 18 个 Gemini Platform 聊天模型 |
+| 模型选择器 `Gemini Platform (GCP)` | 通过 DSH 内置 Google Vertex AI 协议，显示 DSH 内置 pi-ai `google-vertex` 目录的 14 个 Gemini Platform 聊天模型 |
 | `gemini_generate` | 单轮文本生成，可使用任意已发现的聊天模型 ID |
 | `gemini_models` | 实时查询 Gemini Platform 模型目录：`scope`、`search`、`limit` |
 | `gemini_auth` | `status` / `login` / `refresh`：查看认证状态、建立 ADC、刷新检测 |
@@ -82,9 +82,9 @@ DeepSeek Harness (DSH) **0.3.0-rc.2+** · MIT · 零 npm 依赖 · ADC（推荐�
 
 ## 模型
 
-- **模型选择器**：显示 provider 行显式列出的 18 个聊天模型：`gemini-3.8-flash`、`gemini-3.7-flash`、`gemini-3.6-flash`、`gemini-3.5-flash`、`gemini-3.5-flash-lite`、`gemini-3.1-pro-preview`、`gemini-3.1-flash-lite`、`gemini-3-flash-preview`、`gemini-2.5-pro`、`gemini-2.5-flash`、`gemini-2.5-flash-lite`、`gemini-3-pro-preview`、`gemini-4-argon`、`gemini-4-carbon`、`gemini-4-hydrogen`、`gemini-4-neon`、`gemini-3.1-pro-preview-customtools`、`gemini-robotics-er-2-preview`。其中 14 个继承 pi-ai `google-vertex` 目录字段，`gemini-2.5-*` 与 `gemini-3-pro-preview` 使用 provider 行默认参数（context 1,000,000 / maxTokens 65,536 / input text,image）。
+- **模型选择器**：显示 DSH 内置 pi-ai `google-vertex` 目录的 14 个聊天模型：`gemini-3-flash-preview`、`gemini-3.1-flash-lite`、`gemini-3.1-pro-preview`、`gemini-3.1-pro-preview-customtools`、`gemini-3.5-flash`、`gemini-3.5-flash-lite`、`gemini-3.6-flash`、`gemini-3.7-flash`、`gemini-3.8-flash`、`gemini-4-argon`、`gemini-4-carbon`、`gemini-4-hydrogen`、`gemini-4-neon`、`gemini-robotics-er-2-preview`。
 - **只支持会话模型**：DSH 聊天模型选择器仅支持 chat / `generateContent` 文本模型；image、audio、embedding、live、transcribe 等模型不是会话模型，不会出现在选择器；其他目录聊天模型用 `gemini_models` 查询，再用 `gemini_generate` 调用。
-- **可用性提醒**：GCP 目录列出的 publisher 模型不一定对每个项目/区域可用——`gemini-2.5-*` 与 `gemini-3-pro-preview` 在部分项目的 `global` / `us-central1` 直接探测中返回 `404 NOT_FOUND`；显示在选择器中不代表当前项目可调用，以实际请求为准，优先使用默认的 `gemini-3.8-flash`。
+- **可用性提醒**：GCP 目录列出的 publisher 模型不一定对每个项目/区域可用——`gemini-2.5-*` 与 `gemini-3-pro-preview` 在部分项目的 `global` / `us-central1` 直接探测中返回 `404 NOT_FOUND`，因此没有加入选择器；优先使用默认的 `gemini-3.8-flash`。
 - **`gemini_models`**：实时目录，数量随 Google 上下架变化；express key 的目录支持可能有限，ADC 或带显式 project 的 standard key 可获取完整目录。
 - **`gemini_generate`**：可调用 `gemini_models` 返回的任意聊天模型（不带 `models/` 前缀）；选择器之外的更多模型走 `gemini_models` + `gemini_generate`。
 
@@ -110,7 +110,7 @@ config:
 - `project` 检测顺序：插件配置 > 凭据/环境变量 `GOOGLE_CLOUD_PROJECT`、`GCLOUD_PROJECT` > ADC `quota_project_id` / `project_id` > `gcloud config get project`。
 - `adcPath` 检测顺序：插件配置 > 凭据/环境变量 `GOOGLE_APPLICATION_CREDENTIALS` > 平台默认 ADC 路径；支持 `authorized_user` 与 `service_account`。
 - 凭据记录 `llm-pi-ai/google-vertex` 自动维护：只写入或更新 `GOOGLE_CLOUD_PROJECT`、`GOOGLE_CLOUD_LOCATION`、`GOOGLE_APPLICATION_CREDENTIALS` 三个 env 键，合并保留已有 env 键与已有 `key` 字段；插件本身不写入 API key。提供方使用 DSH 内置 `google-vertex` 协议。
-- `gemini-platform-provider` 行显式列出上述 18 个模型，并设置默认参数 `defaultContextWindow: 1000000`、`defaultMaxTokens: 65536`、`defaultInput: [text, image]`；pi-ai 目录中已有的模型继承目录字段，目录未描述的新模型使用这些默认值。
+- `gemini-platform-provider` 行不覆盖 `models`，使用 DSH 内置 pi-ai `google-vertex` 目录的 14 个模型；不设置 route 级 `baseURL`，避免改变 Vertex 的项目/位置资源路径。
 - `retryPolicy`：`maxRetries: 2`、`initialDelayMs: 1250`、`jitterRatio: 0.2`、`maxDelayMs: 10000`。遵循官方重试建议：最多重试 2 次、初始延迟 ≥1 秒的指数退避。
 
 ## 故障排查
@@ -142,7 +142,7 @@ config:
 ## 限制
 
 - `gemini_generate` 为单轮文本调用；多轮对话请走模型选择器。
-- 模型选择器只展示 provider 行列出的 18 个聊天模型；express key 仅支持官方文档列出的部分模型，模型目录支持也可能有限。
+- 模型选择器只展示 pi-ai 内置的 14 个聊天模型；express key 仅支持官方文档列出的部分模型，模型目录支持也可能有限。
 - API key 路径按官方文档实现，构建时未用真实 key 实测。
 - Gemini 4 系列的 429 常来自共享容量；优先使用 `gemini-3.8-flash`。
 
@@ -155,7 +155,7 @@ node scripts/setup.mjs --help  # 初始化脚本用法
 
 ## English
 
-A DSH plugin that exposes an 18-model Gemini Platform chat catalog as the **Gemini Platform (GCP)** model selector group (the explicit provider list in `cordis.patch.yml`; the chat selector supports chat/generateContent text models only, and some listed models may return 404 when unavailable to the project/region), plus three tools: `gemini_generate` (single-turn text), `gemini_models` (live model catalog), and `gemini_auth` (status/login/refresh). Authenticate with Application Default Credentials (recommended for production) or an optional Google Cloud API key for testing — set `GOOGLE_API_KEY` (also `GOOGLE_CLOUD_API_KEY` / `GEMINI_API_KEY`, or a custom `apiKeyEnv` in config). Config: `authMode: auto|adc|apiKey` (default `auto`: key if present, else ADC), `apiKeyMode: auto|express|standard` (default `auto`: standard only with an explicit project, else express). Express keys call the projectless endpoint; standard keys require project + location (default `global`); both send `x-goog-api-key`. API keys are read from DSH credentials or the environment and never persisted by the plugin; status and errors redact them. The model selector uses DSH's native `google-vertex` route, which reads `GOOGLE_CLOUD_API_KEY` or a DSH credential key (express-style); tools support both key modes. All model requests go only to the GCP Gemini Platform API at `aiplatform.googleapis.com` (formerly Vertex AI / Agent Platform), including the GCP express/standard API key endpoints; it uses neither the Gemini Developer API / AI Studio nor any third-party proxy. Requires DSH 0.3.0-rc.2+; zero npm dependencies.
+A DSH plugin that exposes DSH's built-in pi-ai `google-vertex` 14-model chat catalog as the **Gemini Platform (GCP)** model selector group, plus three tools: `gemini_generate` (single-turn text), `gemini_models` (live model catalog), and `gemini_auth` (status/login/refresh). Authenticate with Application Default Credentials (recommended for production) or an optional Google Cloud API key for testing — set `GOOGLE_API_KEY` (also `GOOGLE_CLOUD_API_KEY` / `GEMINI_API_KEY`, or a custom `apiKeyEnv` in config). Config: `authMode: auto|adc|apiKey` (default `auto`: key if present, else ADC), `apiKeyMode: auto|express|standard` (default `auto`: standard only with an explicit project, else express). Express keys call the projectless endpoint; standard keys require project + location (default `global`); both send `x-goog-api-key`. API keys are read from DSH credentials or the environment and never persisted by the plugin; status and errors redact them. The model selector uses DSH's native `google-vertex` route, which reads `GOOGLE_CLOUD_API_KEY` or a DSH credential key (express-style); tools support both key modes. All model requests go only to the GCP Gemini Platform API at `aiplatform.googleapis.com` (formerly Vertex AI / Agent Platform), including the GCP express/standard API key endpoints; it uses neither the Gemini Developer API / AI Studio nor any third-party proxy. Requires DSH 0.3.0-rc.2+; zero npm dependencies.
 
 ## License
 

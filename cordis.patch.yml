@@ -10,30 +10,6 @@
       config:
         provider: google-vertex
         displayName: 'Gemini Platform (GCP)'
-        # Explicit chat catalog: pi-ai-known ids inherit catalog fields; ids
-        # the installed catalog does not describe fall back to these defaults.
-        defaultContextWindow: 1000000
-        defaultMaxTokens: 65536
-        defaultInput: [text, image]
-        models:
-          - id: gemini-3.8-flash
-          - id: gemini-3.7-flash
-          - id: gemini-3.6-flash
-          - id: gemini-3.5-flash
-          - id: gemini-3.5-flash-lite
-          - id: gemini-3.1-pro-preview
-          - id: gemini-3.1-flash-lite
-          - id: gemini-3-flash-preview
-          - id: gemini-2.5-pro
-          - id: gemini-2.5-flash
-          - id: gemini-2.5-flash-lite
-          - id: gemini-3-pro-preview
-          - id: gemini-4-argon
-          - id: gemini-4-carbon
-          - id: gemini-4-hydrogen
-          - id: gemini-4-neon
-          - id: gemini-3.1-pro-preview-customtools
-          - id: gemini-robotics-er-2-preview
         # API errors guide: retry no more than two times, >=1s exponential backoff.
         retryPolicy:
           mode: normal
