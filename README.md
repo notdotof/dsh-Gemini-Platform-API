@@ -31,11 +31,12 @@ DeepSeek Harness (DSH) **0.3.0-rc.2+** · v0.4.0 · MIT · 零 npm 依赖 · ADC
 | `eu` | `https://aiplatform.eu.rep.googleapis.com` |
 | 单区域（如 `us-central1`、`europe-west2`、`asia-southeast1`） | `https://{location}-aiplatform.googleapis.com` |
 
-**自动多区域故障转移**（`autoFailover: true` 默认开启）：
+**重试与多区域故障转移**（默认 `autoFailover: true`，跨 `global` → `us` → `eu` 循环重试最多 10 次）：
 
-- **触发条件**：遇到 HTTP `429`、`500`、`503` 或瞬时连接重置（如 `ECONNRESET` / `fetch failed`）时触发；不重试 `400` / `401` / `403` / `404` / 本地取消。
-- **`gemini_generate`**：按候选列表最多重试 2 次（共 3 次尝试，指数退避 ≥1 秒：1.25s → 2.5s），默认顺序 `global` → `us` → `eu`（`gemini-4-argon` 未显式设置 `location` / `fallbackLocations` 时额外附带 `europe-west2`、`asia-southeast1` 候选；因最多 3 次尝试，默认优先走前 3 个候选，若起点或自定义 `fallbackLocations` 包含这些区域则可命中）；主区域 429 后若备选区域返回 404，会保留原始 429 错误。express API key 无位置概念，不触发区域切换。
-- **模型选择器 `Gemini Platform (GCP)`**：通过 `llm/stream` 在流首包前遇到 `RATE_LIMIT` / `TRANSPORT` / `SERVER`（429/500/503/`ECONNRESET`）时，自动轮转 ADC 凭据记录 `llm-pi-ai/google-vertex` 中的 `GOOGLE_CLOUD_LOCATION`（`global` → `us` → `eu`；`gemini-4-argon` 含 `europe-west2`、`asia-southeast1` 循环候选），配合 `retryPolicy`（最多重试 2 次）切到下一区域。显式固定 `location` 或设 `autoFailover: false` 时关闭轮转；永不修改 `key` 字段。
+- **触发条件**：遇到 HTTP `408`、`429`、`5xx` 或瞬时连接重置（如 `ECONNRESET` / `fetch failed`）时触发；不重试 `400` / `401` / `403` / `404` / 本地取消。根据官方 [Standard PayGo](https://docs.cloud.google.com/gemini/platform/models/consumption-options/paygo/standard.md.txt) 文档，PayGo 下的 `429 RESOURCE_EXHAUSTED` 是共享资源池瞬时争用而非固定配额耗尽，需要指数退避重试；同时 `global` 拥堵时 `us`/`eu` 往往有余量。
+- **`gemini_generate`**：默认开启 `autoFailover: true`，遇到瞬时错误时跨 `global` → `us` → `eu` 循环退避重试最多 10 次（共 11 次尝试，1s 起步、10s 上限指数退避；`gemini-4-argon` 额外附带 `europe-west2`、`asia-southeast1` 候选）；主区域 429 后若备选区域返回 404，会跳过该 404 区域并保留原始 429 错误。如需数据驻留，显式配置 `location` 或设 `autoFailover: false` 即可固定单区原地重试。express API key 无位置概念，仅原地重试不切换区域。
+- **模型选择器 `Gemini Platform (GCP)`**：默认（未固定区域时）挂载 `llm/stream` 监听器，在流首包前遇到 `RATE_LIMIT` / `TRANSPORT` / `SERVER`（408/429/5xx/`ECONNRESET`）时，自动轮转 ADC 凭据记录 `llm-pi-ai/google-vertex` 中的 `GOOGLE_CLOUD_LOCATION`（`global` → `us` → `eu`；`gemini-4-argon` 含 `europe-west2`、`asia-southeast1` 循环候选），配合 `retryPolicy`（`maxRetries: 10`，1s 起步、10s 上限）切到下一区域。轮转使用 compare-and-set：只有记录仍等于本次失败尝试所用的 location 时才推进，因此多个并发请求（如主请求与自动标题请求）同时失败不会跳过候选区。显式固定 `location` 或设 `autoFailover: false` 时不挂载监听器、零额外开销；永不修改 `key` 字段。
+- **`QUOTA` 型 429 的重试**：pi-ai 会把含 `quota exceeded` / `insufficient quota` 字样的 429 分类为 `QUOTA`，DSH 默认 `retryableCodes` 不包含它。仓库模板（以及按模板配置的 profile）已在 provider 行显式加入 `QUOTA`，所以额度/配额类 429 也会走最多 10 次、1s 起步、10s 上限的重试；若不想重试额度耗尽，可从 `retryableCodes` 移除 `QUOTA`。
 - **Global-only 预览模型保护**：`*-preview`、`*customtools*`、`*robotics*`（如 `gemini-3.1-pro-preview`、`gemini-3-flash-preview`）仅在 `global` 可用、在 `us`/`eu` 会返回 404，因此始终固定在 `global`；调用前若凭据记录曾被轮转到其他区域，会自动恢复 `GOOGLE_CLOUD_LOCATION: global`。
 - **关于 Gemini 4 容量的坦诚说明**：多区域故障转移可缓解单一资源池拥堵（例如 `global` 429 而 `us`/`eu` 有余量）并自动恢复瞬时 `ECONNRESET`；但当所有共享池同时返回 `429 RESOURCE_EXHAUSTED` 时，上游容量仍会限制 Gemini 4，日常稳定使用请优先选 `gemini-3.8-flash` 或购买 Provisioned Throughput（PT）。
 
@@ -55,7 +56,7 @@ DeepSeek Harness (DSH) **0.3.0-rc.2+** · v0.4.0 · MIT · 零 npm 依赖 · ADC
 | `apiKeyEnv` | 可选 | 优先读取的自定义环境变量 / DSH 凭据名（合法标识符） |
 
 - **请求形态**：Express key 走无项目端点 `https://aiplatform.googleapis.com/v1/publishers/google/models/{MODEL}:generateContent` + `x-goog-api-key`；Standard key 走按位置映射的 `{HOST}/v1/projects/{PROJECT}/locations/{LOCATION}/publishers/google/models/{MODEL}:generateContent` + `x-goog-api-key` + `x-goog-user-project`。
-- **模型选择器与状态**：DSH 原生 `google-vertex` 路由读取 `GOOGLE_CLOUD_API_KEY` 或 DSH 凭据 `key`（express 风格），生产仍推荐 ADC。`gemini_auth` 的 `status` 返回脱敏的 `apiKey`（`present`/`source`/`mode`）、`authMode`、`effectiveAuth`、当前活跃 `location` 与 `autoFailover`；`refresh` 重检并维护 ADC 记录；`login` 仅做 ADC 登录。错误与状态均对 key 脱敏。
+- **模型选择器与状态**：DSH 原生 `google-vertex` 路由读取 `GOOGLE_CLOUD_API_KEY` 或 DSH 凭据 `key`（express 风格），生产仍推荐 ADC。`gemini_auth` 的 `status` 返回脱敏的 `apiKey`（`present`/`source`/`mode`）、`authMode`、`effectiveAuth`、`location`（`gemini_generate`/`gemini_models` 下次会用的位置）、`selectorLocation`（模型选择器 provider 记录当前保存的位置，可能因自动故障转移不同）与 `autoFailover`；`refresh` 重检并维护 ADC 记录；`login` 仅做 ADC 登录。错误与状态均对 key 脱敏。
 
 官方文档：[API keys](https://docs.cloud.google.com/gemini/platform/models/start/api-keys.md.txt) · [Express mode](https://docs.cloud.google.com/gemini/platform/models/start/express-mode.md.txt) · [ADC](https://docs.cloud.google.com/gemini/platform/models/start/gcp-auth.md.txt) · 官方 Python 客户端：[google-genai](https://pypi.org/project/google-genai/)
 
@@ -97,7 +98,7 @@ config:
   # project: my-gcp-project           # 可选，默认自动检测
   # location: global                  # 可选，默认 global（显式固定时关闭选择器自动轮转）
   # adcPath: /path/to/adc.json        # 可选，默认自动发现
-  # autoFailover: true                # 默认 true：429/500/503/ECONNRESET 时自动切换多区域
+  # autoFailover: true                # 默认 true（跨 global -> us -> eu 循环重试）；设为 false 固定单区原地重试
   # fallbackLocations: [global, us, eu] # 可选：自定义故障转移候选区域列表
   defaultModel: gemini-3.8-flash
   timeoutMs: 120000
@@ -107,7 +108,7 @@ config:
 - `project` 检测顺序：插件配置 > 凭据/环境 `GOOGLE_CLOUD_PROJECT`、`GCLOUD_PROJECT` > ADC `quota_project_id` / `project_id` > `gcloud config get project`。
 - `adcPath` 检测顺序：插件配置 > 凭据/环境 `GOOGLE_APPLICATION_CREDENTIALS` > 平台默认 ADC 路径；支持 `authorized_user` 与 `service_account`。
 - 凭据记录 `llm-pi-ai/google-vertex` 自动维护：只写入或更新 `GOOGLE_CLOUD_PROJECT`、`GOOGLE_CLOUD_LOCATION`、`GOOGLE_APPLICATION_CREDENTIALS`，合并保留已有 env 与 `key`；插件不写入 API key。`gemini-platform-provider` 不覆盖 `models` 且不设 route 级 `baseURL`。
-- `retryPolicy`：`maxRetries: 2`、`initialDelayMs: 1250`、`jitterRatio: 0.2`、`maxDelayMs: 10000`（符合官方 ≤2 次重试、≥1s 指数退避建议）。
+- `retryPolicy`：`maxRetries: 10`、`retryableCodes: [EMPTY_RESPONSE, INVALID_TOOL_ARGUMENTS, RATE_LIMIT, SERVER, TIMEOUT, TRANSPORT, QUOTA]`、`initialDelayMs: 1000`、`jitterRatio: 0.2`、`maxDelayMs: 10000`（1s 起步、10s 上限指数退避，应对 PayGo 共享池 429/ECONNRESET）。若当前 profile 已有自己的 `retryPolicy` 覆盖，也要在该行补 `retryableCodes`，否则会沿用 DSH 默认列表（不含 `QUOTA`）。
 
 ## 故障排查
 
@@ -117,7 +118,7 @@ config:
 | `401 UNAUTHENTICATED` | OAuth token 或 API key 缺失/无效/过期；用 `gemini_auth`（`status`/`login`/`refresh`）或 `gcloud auth print-access-token` 排查，或检查 `GOOGLE_API_KEY`。 |
 | `403 PERMISSION_DENIED` | 确认 `aiplatform.googleapis.com` 已启用、具备 `roles/aiplatform.user` 等 IAM 及 P4SA 权限，检查计费、配额项目（`x-goog-user-project`）与 API key restrictions。 |
 | `404 NOT_FOUND` | 模型、项目、位置或 URL 不存在；按官方映射检查位置主机（`global` → `aiplatform.googleapis.com`，`us`/`eu` → `aiplatform.{us\|eu}.rep.googleapis.com`，单区域 → `{location}-aiplatform.googleapis.com`），preview/customtools/robotics 模型仅在 `global` 可用；`gemini-3.6-flash` 在部分项目也可能 404，优先用 `gemini-3.8-flash`。 |
-| `429 RESOURCE_EXHAUSTED` | 可能是配额超限、共享容量拥堵或 `logprobs` 达每日上限。默认 `autoFailover: true` 会自动在 `global` → `us` → `eu` 间退避重试（≤2 次，≥1s）；若所有共享池同时 429，请改用 `gemini-3.8-flash`、检查配额、考虑 Provisioned Throughput（PT），持续数小时联系 GCP 支持。 |
+| `429 RESOURCE_EXHAUSTED` | Standard PayGo 下多为共享池瞬时争用（也可能是配额超限或 `logprobs` 达每日上限）。默认开启 `autoFailover: true` 在 `global` → `us` → `eu` 间循环指数退避重试最多 10 次（1s 起步、10s 上限）；若设 `autoFailover: false` 或固定 `location` 则原地重试；若所有共享池同时 429，请改用 `gemini-3.8-flash`、检查配额或考虑 Provisioned Throughput（PT）。 |
 | `499 CANCELLED` / `500` / `503` | `499` 为客户端取消（本地取消报 `ABORTED`）；`500`/`503` 默认触发退避与多区域故障转移，持续存在联系支持。 |
 | `504 DEADLINE_EXCEEDED` | 超出 deadline；调大 `timeoutMs`（工具超时保留 60 秒余量）或缩短 prompt 后重试。 |
 | `AUTH_MISSING` / `CONFIG_ERROR` | `apiKey` 模式缺 key 设 `GOOGLE_API_KEY` 或改 `authMode: adc`；standard 模式缺 project 设 `project`/`GOOGLE_CLOUD_PROJECT` 或改 `apiKeyMode: express`。 |
@@ -127,6 +128,7 @@ config:
 ## 安全与隐私
 
 - ADC 文件保存在本机；插件不持久化 API key、token 或私钥，也不把 key 写入 `llm-pi-ai/google-vertex`（仅维护 project / location / ADC 路径三个 env 键，保留已有 `key`）。
+- token 缓存按 ADC 文件内容指纹区分；同一路径重新登录换了 ADC 后会自动取新 token，API 返回 401 时会清空缓存以便下次重取。`inspectAdc` 与 token 读取都按同一顺序跳过无效候选、取第一个有效 ADC。
 - API key 仅从 DSH 凭据 / 环境变量读取；状态、错误与日志均自动脱敏。请按官方建议收紧 API key restrictions，勿提交到仓库。
 - 提示词与系统指令会发送至 Google Cloud 处理。
 
@@ -140,13 +142,14 @@ config:
 ## 开发
 
 ```bash
+node --test test/*.test.mjs   # 离线单测（无需网络、ADC 或 API key）
 node scripts/smoke.mjs         # 真实 API 冒烟测试（遵循 authMode；API key 从环境读取）
 node scripts/setup.mjs --help  # 初始化脚本用法
 ```
 
 ## English
 
-A DSH plugin (`v0.4.0`, requires DSH `0.3.0-rc.2+`, zero npm dependencies) that exposes DSH's built-in pi-ai `google-vertex` 14-model chat catalog as the **Gemini Platform (GCP)** model selector group plus `gemini_generate`, `gemini_models`, and `gemini_auth`. All model requests go exclusively to the GCP Gemini Platform API (formerly Vertex AI) using official location host routing (`global` → `aiplatform.googleapis.com`, `us`/`eu` → `aiplatform.{us|eu}.rep.googleapis.com`, single-region → `{location}-aiplatform.googleapis.com`; express API keys stay projectless on `aiplatform.googleapis.com`). With `autoFailover: true` (default) and optional `fallbackLocations`, both `gemini_generate` and the model selector automatically rotate across `global` → `us` → `eu` (plus `europe-west2` / `asia-southeast1` for `gemini-4-argon`) on HTTP 429/500/503 or transient `ECONNRESET`, while keeping global-only preview/customtools/robotics models on `global`. Multi-region failover helps when one pool is congested, though Gemini 4 remains subject to upstream capacity if all shared pools return 429 (prefer `gemini-3.8-flash` or Provisioned Throughput; note `gemini-3.6-flash` may 404 on some projects). Supports ADC (recommended) or optional `GOOGLE_API_KEY` (`authMode`, `apiKeyMode`, `apiKeyEnv`); keys are never persisted and always redacted.
+A DSH plugin (`v0.4.0`, requires DSH `0.3.0-rc.2+`, zero npm dependencies) that exposes DSH's built-in pi-ai `google-vertex` 14-model chat catalog as the **Gemini Platform (GCP)** model selector group plus `gemini_generate`, `gemini_models`, and `gemini_auth`. All model requests go exclusively to the GCP Gemini Platform API (formerly Vertex AI) using official location host routing (`global` → `aiplatform.googleapis.com`, `us`/`eu` → `aiplatform.{us|eu}.rep.googleapis.com`, single-region → `{location}-aiplatform.googleapis.com`; express API keys stay projectless on `aiplatform.googleapis.com`). By default (`autoFailover: true`, `maxRetries: 10`), transient errors (HTTP 408/429/5xx or `ECONNRESET`) rotate across `global` → `us` → `eu` (plus `europe-west2` / `asia-southeast1` for `gemini-4-argon`) in a cycle with 1s-base, 10s-cap exponential backoff — matching Standard PayGo guidance where 429 is transient shared-pool contention and `us`/`eu` often have spare capacity when `global` is congested — while keeping global-only preview/customtools/robotics models on `global`. Set an explicit `location` or `autoFailover: false` to pin a single region for data residency. Multi-region failover helps when one pool is congested, though Gemini 4 remains subject to upstream capacity if all shared pools return 429 (prefer `gemini-3.8-flash` or Provisioned Throughput; note `gemini-3.6-flash` may 404 on some projects). Supports ADC (recommended) or optional `GOOGLE_API_KEY` (`authMode`, `apiKeyMode`, `apiKeyEnv`); keys are never persisted and always redacted.
 
 ## License
 

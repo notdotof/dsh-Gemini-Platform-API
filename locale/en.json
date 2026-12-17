@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Gemini Platform API",
-    "description": "Adds the gemini_generate, gemini_auth, and gemini_models tools and a \"Gemini Platform (GCP)\" model selector for Google Cloud Gemini models, with Application Default Credentials or an optional Google Cloud API key (authMode auto prefers a key when present), official multi-region routing and automatic failover (global / us / eu) on 429 or transient network resets, project/location detection, and provider credential record provisioning."
+    "description": "Adds the gemini_generate, gemini_auth, and gemini_models tools and a \"Gemini Platform (GCP)\" model selector for Google Cloud Gemini models, with Application Default Credentials or an optional Google Cloud API key (authMode auto prefers a key when present). Defaults to autoFailover: true and maxRetries: 10 (1s base, 10s cap exponential backoff), rotating across global -> us -> eu on transient Standard PayGo shared-pool 429/408/5xx or network resets (us/eu often have spare capacity when global is congested); set an explicit location or autoFailover: false to pin a single region for data residency."
   }
 }

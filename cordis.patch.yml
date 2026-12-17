@@ -10,11 +10,19 @@
       config:
         provider: google-vertex
         displayName: 'Gemini Platform (GCP)'
-        # API errors guide: retry no more than two times, >=1s exponential backoff.
+        # PayGo shared-pool 429/ECONNRESET resilience with capped exponential backoff (maxRetries: 10, >=1s backoff, 10s cap).
         retryPolicy:
           mode: normal
-          maxRetries: 2
+          maxRetries: 10
+          retryableCodes:
+            - EMPTY_RESPONSE
+            - INVALID_TOOL_ARGUMENTS
+            - RATE_LIMIT
+            - SERVER
+            - TIMEOUT
+            - TRANSPORT
+            - QUOTA
           backoff:
-            initialDelayMs: 1250
+            initialDelayMs: 1000
             maxDelayMs: 10000
             jitterRatio: 0.2

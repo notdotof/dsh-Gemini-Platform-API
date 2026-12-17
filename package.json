@@ -26,19 +26,21 @@
   "exports": {
     ".": "./index.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.png"
+    "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
     "lib",
     "cordis.patch.yml",
     "locale",
-    "icon.png",
+    "icon.svg",
     "README.md",
     "LICENSE",
-    "scripts"
+    "scripts",
+    "test"
   ],
   "scripts": {
+    "test": "node --test test/*.test.mjs",
     "smoke": "node scripts/smoke.mjs",
     "setup": "node scripts/setup.mjs"
   },

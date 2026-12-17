@@ -8,8 +8,9 @@
  * project, location, and ADC file path. API keys are never written into the
  * provider record; an existing `key` field is preserved. The companion provider row
  * (gemini-platform-provider) exposes the built-in pi-ai google-vertex model
- * catalog configured in cordis.patch.yml, with optional automatic multi-region
- * failover (global / us / eu) via the `llm/stream` waterfall.
+ * catalog configured in cordis.patch.yml, with in-place transient retries by
+ * default and optional automatic multi-region failover (global / us / eu) via
+ * the `llm/stream` waterfall when `autoFailover: true` is configured.
  */
 
 import { normalizeConfig } from './lib/config.js';
@@ -19,7 +20,7 @@ import { createGeminiModelsTool } from './lib/models.js';
 import { createTargetResolver } from './lib/target.js';
 import { inspectAdc } from './lib/status.js';
 import { provisionProviderRecord } from './lib/provision.js';
-import { createProviderFailover } from './lib/failover.js';
+import { createProviderFailover, isLocationPinned } from './lib/failover.js';
 
 export const name = 'gemini-platform';
 export const inject = ['tools'];
@@ -66,7 +67,6 @@ export async function apply(ctx, config) {
       return undefined;
     }
   };
-
   const tools = [
     createGeminiTool({ config: settings, resolveCredential }),
     createGeminiAuthTool({ config: settings, resolveCredential, getCredentials }),
@@ -79,14 +79,29 @@ export async function apply(ctx, config) {
   // Optional multi-region failover for the DSH google-vertex provider selector.
   // Uses ctx.inject(['llm'], ...) so the plugin still loads in profiles without
   // the llm service; Cordis disposes listeners automatically when the fiber unloads.
-  if (settings.autoFailover && !settings.location) {
-    const failover = createProviderFailover({ settings, getCredentials });
-    if (typeof ctx.inject === 'function') {
-      ctx.inject(['llm'], (llmCtx) => {
-        llmCtx.on('llm/stream', failover.onLlmStream);
-      });
-    } else if (typeof ctx.on === 'function') {
-      ctx.on('llm/stream', failover.onLlmStream);
+  if (settings.autoFailover) {
+    // The selector uses the same primary location as gemini_generate: an
+    // explicit plugin config, then DSH credentials/env, then global.
+    let primaryLocation;
+    try {
+      primaryLocation = await createTargetResolver({ config: settings, resolveCredential }).resolveLocation();
+    } catch {
+      primaryLocation = undefined;
+    }
+    const pinned = isLocationPinned({
+      explicitLocation: settings.location,
+      primaryLocation,
+      fallbackLocations: settings.fallbackLocations,
+    });
+    if (!pinned) {
+      const failover = createProviderFailover({ settings, getCredentials, primaryLocation });
+      if (typeof ctx.inject === 'function') {
+        ctx.inject(['llm'], (llmCtx) => {
+          llmCtx.on('llm/stream', failover.onLlmStream);
+        });
+      } else if (typeof ctx.on === 'function') {
+        ctx.on('llm/stream', failover.onLlmStream);
+      }
     }
   }
 
