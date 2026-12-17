@@ -14,14 +14,12 @@ test('package.json exposes test, smoke, and setup scripts with zero dependencies
   assert.ok(pkg.files.includes('test'));
 });
 
-test('bundled cordis.patch.yml retries QUOTA with bounded backoff', () => {
+test('bundled cordis.patch.yml uses always retry mode with bounded backoff', () => {
   const text = readText('cordis.patch.yml');
   assert.match(text, /provider: google-vertex/);
-  assert.match(text, /maxRetries: 10/);
-  const retryBlock = text.slice(text.indexOf('retryPolicy:'), text.indexOf('backoff:'));
-  for (const code of ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'QUOTA']) {
-    assert.ok(retryBlock.includes(`- ${code}`), `retryableCodes should include ${code}`);
-  }
+  assert.match(text, /mode: always/);
+  assert.doesNotMatch(text, /maxRetries:/);
+  assert.doesNotMatch(text, /retryableCodes:/);
   assert.match(text, /initialDelayMs: 1000/);
   assert.match(text, /maxDelayMs: 10000/);
   assert.match(text, /jitterRatio: 0\.2/);
@@ -70,19 +68,20 @@ test('apply registers llm/stream listener by default and skips it when autoFailo
   assert.deepEqual(pinnedCtx.events, []);
 });
 
-test('package.json exports local icon.svg and icon.svg is valid, <=256 KiB, 36x36, and self-contained', () => {
+test('package.json exports local gemini.svg and gemini.svg is valid, <=256 KiB, 36x36, and self-contained', () => {
   const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.exports['./icon'], './icon.svg');
-  assert.ok(pkg.files.includes('icon.svg'));
+  assert.equal(pkg.exports['./icon'], './gemini.svg');
+  assert.ok(pkg.files.includes('gemini.svg'));
+  assert.ok(!pkg.files.includes('icon.svg'));
   assert.ok(!pkg.files.includes('icon.png'));
 
-  const iconPath = path.join(ROOT, 'icon.svg');
+  const iconPath = path.join(ROOT, 'gemini.svg');
   const buf = readFileSync(iconPath);
-  assert.ok(buf.byteLength > 0 && buf.byteLength <= 256 * 1024, `icon.svg size ${buf.byteLength} out of range`);
+  assert.ok(buf.byteLength > 0 && buf.byteLength <= 256 * 1024, `gemini.svg size ${buf.byteLength} out of range`);
 
   const svg = buf.toString('utf8');
   assert.match(svg, /<svg\b[^>]*\bwidth="36"[^>]*\bheight="36"[^>]*\bviewBox="0 0 36 36"/);
-  for (const forbidden of [/<script\b/i, /<style\b/i, /<image\b/i, /<foreignObject\b/i, /<text\b/i, /\son[a-z]+\s*=/i]) {
-    assert.doesNotMatch(svg, forbidden, `icon.svg must not contain ${forbidden}`);
+  for (const forbidden of [/<script\b/i, /<style\b/i, /<image\b/i, /<foreignObject\b/i, /<text\b/i, /\son[a-z]+\s*=/i, /\bstyle\s*=/i]) {
+    assert.doesNotMatch(svg, forbidden, `gemini.svg must not contain ${forbidden}`);
   }
 });

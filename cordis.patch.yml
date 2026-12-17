@@ -10,18 +10,9 @@
       config:
         provider: google-vertex
         displayName: 'Gemini Platform (GCP)'
-        # PayGo shared-pool 429/ECONNRESET resilience with capped exponential backoff (maxRetries: 10, >=1s backoff, 10s cap).
+        # PayGo shared-pool 429/ECONNRESET resilience: unbounded retries (mode: always) with >=1s exponential backoff capped at 10s.
         retryPolicy:
-          mode: normal
-          maxRetries: 10
-          retryableCodes:
-            - EMPTY_RESPONSE
-            - INVALID_TOOL_ARGUMENTS
-            - RATE_LIMIT
-            - SERVER
-            - TIMEOUT
-            - TRANSPORT
-            - QUOTA
+          mode: always
           backoff:
             initialDelayMs: 1000
             maxDelayMs: 10000
