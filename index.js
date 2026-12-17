@@ -76,6 +76,8 @@ export async function apply(ctx, config) {
     ctx.effect(() => ctx.tools.register(tool), `gemini-platform: register ${tool.name} tool`);
   }
 
+  const resolver = createTargetResolver({ config: settings, resolveCredential });
+
   // Optional multi-region failover for the DSH google-vertex provider selector.
   // Uses ctx.inject(['llm'], ...) so the plugin still loads in profiles without
   // the llm service; Cordis disposes listeners automatically when the fiber unloads.
@@ -84,7 +86,7 @@ export async function apply(ctx, config) {
     // explicit plugin config, then DSH credentials/env, then global.
     let primaryLocation;
     try {
-      primaryLocation = await createTargetResolver({ config: settings, resolveCredential }).resolveLocation();
+      primaryLocation = await resolver.resolveLocation();
     } catch {
       primaryLocation = undefined;
     }
@@ -100,7 +102,7 @@ export async function apply(ctx, config) {
           llmCtx.on('llm/stream', failover.onLlmStream);
         });
       } else if (typeof ctx.on === 'function') {
-        ctx.on('llm/stream', failover.onLlmStream);
+        ctx.effect(() => ctx.on('llm/stream', failover.onLlmStream), 'gemini-platform: register llm/stream failover listener');
       }
     }
   }
@@ -110,7 +112,15 @@ export async function apply(ctx, config) {
   // missing credentials service simply skips the write. API key material is
   // never persisted here (the provider reads GOOGLE_CLOUD_API_KEY natively).
   try {
-    await provisionFromHost({ settings, resolveCredential, getCredentials });
+    const target = await resolver.resolveTarget();
+    const adc = await inspectAdc({ overrideAdcPath: target.adcPath });
+    await provisionProviderRecord({
+      credentials: getCredentials(),
+      project: target.project,
+      location: target.location,
+      adcPath: adc.path ?? undefined,
+      adcFound: adc.found && adc.valid,
+    });
   } catch {
     // Best-effort by contract.
   }
